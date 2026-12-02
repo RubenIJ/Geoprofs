@@ -49,10 +49,12 @@ namespace Geoprofs
 
                 if (signInResult != null && signInResult.User != null)
                 {
-                    bool isToegestaan = await ControleerAdminIdAsync(email);
+                    bool isToegestaan = await ControleerManagerEnAfdelingAsync(email);
 
                     if (!isToegestaan)
                     {
+                        GebruikersSessie.AfdelingId = null;
+                        GebruikersSessie.RolId = null;
                         await supabase.Auth.SignOut();
                         MessageBox.Show("Dit is geen login van een Manager", "Geen Toegang", MessageBoxButtons.OK, MessageBoxIcon.Stop);
                         if (textBox2 != null) textBox2.Clear();
@@ -77,18 +79,28 @@ namespace Geoprofs
             }
         }
 
-        private async Task<bool> ControleerAdminIdAsync(string email)
+        private async Task<bool> ControleerManagerEnAfdelingAsync(string email)
         {
             string veiligeEmail = email.Replace("'", "''");
-            string query = $"SELECT rol_id FROM medewerkers WHERE LOWER(email) = LOWER('{veiligeEmail}') LIMIT 1;";
+            string query = $"SELECT rol_id, afdeling_id FROM medewerkers WHERE LOWER(email) = LOWER('{veiligeEmail}') LIMIT 1;";
             DataTable dt = await Database.GetTableAsync(query);
 
-            if (dt.Rows.Count == 0 || dt.Rows[0]["rol_id"] == DBNull.Value)
+            if (dt.Rows.Count == 0 || dt.Rows[0]["rol_id"] == DBNull.Value || dt.Rows[0]["afdeling_id"] == DBNull.Value)
             {
                 return false;
             }
 
-            return Convert.ToInt32(dt.Rows[0]["rol_id"]) == 1;
+            int rolId = Convert.ToInt32(dt.Rows[0]["rol_id"]);
+            int afdelingId = Convert.ToInt32(dt.Rows[0]["afdeling_id"]);
+
+            if (rolId != 1)
+            {
+                return false;
+            }
+
+            GebruikersSessie.RolId = rolId;
+            GebruikersSessie.AfdelingId = afdelingId;
+            return true;
         }
     }
 }

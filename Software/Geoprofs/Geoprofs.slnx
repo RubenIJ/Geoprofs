@@ -1,3 +1,4 @@
 <Solution>
   <Project Path="Geoprofs/Geoprofs.csproj" />
+  <Project Path="Unit test/Unit test.csproj" Id="8fbe4585-f548-4d63-bbf7-10fd873e5b50" />
 </Solution>

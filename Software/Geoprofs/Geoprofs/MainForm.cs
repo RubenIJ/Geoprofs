@@ -161,13 +161,16 @@ namespace Geoprofs
 
             try
             {
-                string queryMedewerkers = "SELECT id, voornaam || ' ' || achternaam AS naam FROM medewerkers;";
+                int afdelingId = GebruikersSessie.AfdelingId ?? -1;
+
+                string queryMedewerkers = $"SELECT id, voornaam || ' ' || achternaam AS naam FROM medewerkers WHERE afdeling_id = {afdelingId};";
                 DataTable dtMedewerkers = await Database.GetTableAsync(queryMedewerkers);
 
-                string queryVerlof = @"
-            SELECT v.medewerker_id, v.startdatum, v.einddatum 
-            FROM verlofaanvragen v
-            WHERE v.status_id = 2;";
+                string queryVerlof = $@"
+                    SELECT v.medewerker_id, v.startdatum, v.einddatum 
+                    FROM verlofaanvragen v
+                    JOIN medewerkers m ON v.medewerker_id = m.id
+                    WHERE v.status_id = 2 AND m.afdeling_id = {afdelingId};";
                 DataTable dtVerlof = await Database.GetTableAsync(queryVerlof);
 
                 foreach (DataRow medewerkerRow in dtMedewerkers.Rows)
@@ -236,7 +239,9 @@ namespace Geoprofs
 
             try
             {
-                string query = "SELECT voornaam || ' ' || achternaam AS medewerker, totale_dagen, gebruikte_dagen, resterende_dagen FROM medewerkers;";
+                int afdelingId = GebruikersSessie.AfdelingId ?? -1;
+                string query = $"SELECT voornaam || ' ' || achternaam AS medewerker, totale_dagen, gebruikte_dagen, resterende_dagen FROM medewerkers WHERE afdeling_id = {afdelingId};";
+
                 DataTable dt = await Database.GetTableAsync(query);
 
                 dataGridView1.DataSource = dt;
@@ -435,10 +440,14 @@ namespace Geoprofs
 
             try
             {
-                string query = @"
+                int afdelingId = GebruikersSessie.AfdelingId ?? -1;
+
+                string query = $@"
                     SELECT 
                         v.id, 
                         m.voornaam || ' ' || m.achternaam AS werknemer, 
+                        v.created_at AS vanaf,
+                        v.updated_at AS update,
                         v.startdatum AS van, 
                         v.einddatum AS tot, 
                         vr.beschrijving AS reden, 
@@ -448,7 +457,7 @@ namespace Geoprofs
                     JOIN medewerkers m ON v.medewerker_id = m.id
                     JOIN verlofredenen vr ON v.verlofreden_id = vr.id
                     JOIN status st ON v.status_id = st.id
-                    WHERE v.status_id <> 4;";
+                    WHERE v.status_id <> 4 AND m.afdeling_id = {afdelingId};";
 
                 DataTable dt = await Database.GetTableAsync(query);
                 gridAanvragen.DataSource = dt;

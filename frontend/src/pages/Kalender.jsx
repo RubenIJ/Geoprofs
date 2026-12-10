@@ -27,7 +27,7 @@ export default function Kalender() {
 
         if (error) throw error;
 
-        // Map de data naar FullCalendar events
+        // Map de data naar FullCalendar eventss
         const events = data.map(verlof => {
           const isGoedgekeurd = verlof.status_id === 2;
           const isAfgekeurd = verlof.status_id === 3; // Aangepast van status.id naar status_id

@@ -1,6 +1,7 @@
 ﻿using System;
-using System.Data;
-using System.IO;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Extensions.Configuration;
@@ -9,6 +10,9 @@ namespace Geoprofs
 {
     public partial class LoginForm : Form
     {
+        private const bool GebruikMockData = true;
+        private static readonly HttpClient httpClient = new HttpClient();
+
         public LoginForm()
         {
             InitializeComponent();
@@ -27,51 +31,49 @@ namespace Geoprofs
 
             try
             {
-                var configuration = new ConfigurationBuilder()
-                    .SetBasePath(AppContext.BaseDirectory)
-                    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
-                    .Build();
+                string jsonResponse = GebruikMockData
+                    ? MaakMockLoginResponse(email, wachtwoord)
+                    : await HaalLoginOpViaBackendAsync(email, wachtwoord);
 
-                string url = configuration["SupabaseUrl"] ?? "";
-                string key = configuration["SupabaseKey"] ?? "";
-
-                if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(key))
-                {
-                    MessageBox.Show("Kon Supabase URL of Key niet vinden in appsettings.json.", "Configuratiefout", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-
-                var options = new Supabase.SupabaseOptions { AutoConnectRealtime = false };
-                var supabase = new Supabase.Client(url, key, options);
-                await supabase.InitializeAsync();
-
-                var signInResult = await supabase.Auth.SignIn(email, wachtwoord);
-
-                if (signInResult != null && signInResult.User != null)
-                {
-                    bool isToegestaan = await ControleerManagerEnAfdelingAsync(email);
-
-                    if (!isToegestaan)
-                    {
-                        GebruikersSessie.AfdelingId = null;
-                        GebruikersSessie.RolId = null;
-                        await supabase.Auth.SignOut();
-                        MessageBox.Show("Dit is geen login van een Manager", "Geen Toegang", MessageBoxButtons.OK, MessageBoxIcon.Stop);
-                        if (textBox2 != null) textBox2.Clear();
-                        textBox1?.Focus();
-                        return;
-                    }
-
-                    MessageBox.Show("Welkom bij GeoProfs!", "Succes", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    this.DialogResult = DialogResult.OK;
-                    this.Close();
-                }
-                else
+                if (string.IsNullOrWhiteSpace(jsonResponse))
                 {
                     MessageBox.Show("Onjuist e-mailadres of wachtwoord.", "Fout", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     if (textBox2 != null) textBox2.Clear();
                     textBox1?.Focus();
+                    return;
                 }
+
+                using JsonDocument doc = JsonDocument.Parse(jsonResponse);
+                JsonElement root = doc.RootElement;
+
+                bool isIngelogd = LeesBool(root, "authenticated", "success", "ingelogd") ?? true;
+                int? rolId = LeesInt(root, "rolId", "rol_id");
+                int? afdelingId = LeesInt(root, "afdelingId", "afdeling_id");
+
+                if (!isIngelogd || rolId == null || afdelingId == null)
+                {
+                    MessageBox.Show("Onjuist e-mailadres of wachtwoord.", "Fout", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    if (textBox2 != null) textBox2.Clear();
+                    textBox1?.Focus();
+                    return;
+                }
+
+                if (rolId != 1)
+                {
+                    GebruikersSessie.AfdelingId = null;
+                    GebruikersSessie.RolId = null;
+                    MessageBox.Show("Dit is geen login van een Manager", "Geen Toegang", MessageBoxButtons.OK, MessageBoxIcon.Stop);
+                    if (textBox2 != null) textBox2.Clear();
+                    textBox1?.Focus();
+                    return;
+                }
+
+                GebruikersSessie.RolId = rolId;
+                GebruikersSessie.AfdelingId = afdelingId;
+
+                MessageBox.Show("Welkom bij GeoProfs!", "Succes", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                this.DialogResult = DialogResult.OK;
+                this.Close();
             }
             catch (Exception ex)
             {
@@ -79,28 +81,86 @@ namespace Geoprofs
             }
         }
 
-        private async Task<bool> ControleerManagerEnAfdelingAsync(string email)
+        private static async Task<string> HaalLoginOpViaBackendAsync(string email, string wachtwoord)
         {
-            string veiligeEmail = email.Replace("'", "''");
-            string query = $"SELECT rol_id, afdeling_id FROM medewerkers WHERE LOWER(email) = LOWER('{veiligeEmail}') LIMIT 1;";
-            DataTable dt = await Database.GetTableAsync(query);
+            var configuration = new ConfigurationBuilder()
+                .SetBasePath(AppContext.BaseDirectory)
+                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
+                .Build();
 
-            if (dt.Rows.Count == 0 || dt.Rows[0]["rol_id"] == DBNull.Value || dt.Rows[0]["afdeling_id"] == DBNull.Value)
+            string baseUrl = configuration["BackendUrl"] ?? "http://localhost:8080";
+            string endpoint = $"{baseUrl.TrimEnd('/')}/api/auth/login";
+
+            var payload = new
             {
-                return false;
+                email = email,
+                wachtwoord = wachtwoord
+            };
+
+            using HttpResponseMessage response = await httpClient.PostAsJsonAsync(endpoint, payload);
+            if (!response.IsSuccessStatusCode)
+            {
+                return string.Empty;
             }
 
-            int rolId = Convert.ToInt32(dt.Rows[0]["rol_id"]);
-            int afdelingId = Convert.ToInt32(dt.Rows[0]["afdeling_id"]);
+            return await response.Content.ReadAsStringAsync();
+        }
 
-            if (rolId != 1)
+        private static string MaakMockLoginResponse(string email, string wachtwoord)
+        {
+            if (wachtwoord != "test123")
             {
-                return false;
+                return """
+                {
+                  "authenticated": false,
+                  "rolId": null,
+                  "afdelingId": null
+                }
+                """;
             }
 
-            GebruikersSessie.RolId = rolId;
-            GebruikersSessie.AfdelingId = afdelingId;
-            return true;
+            if (email.Equals("medewerker@geoprofs.nl", StringComparison.OrdinalIgnoreCase))
+            {
+                return """
+                {
+                  "authenticated": true,
+                  "rolId": 1,
+                  "afdelingId": 1
+                }
+                """;
+            }
+
+            return """
+            {
+              "authenticated": true,
+              "rolId": 1,
+              "afdelingId": 1
+            }
+            """;
+        }
+
+        private static int? LeesInt(JsonElement element, params string[] propertyNames)
+        {
+            foreach (string name in propertyNames)
+            {
+                if (element.TryGetProperty(name, out JsonElement prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int value))
+                {
+                    return value;
+                }
+            }
+            return null;
+        }
+
+        private static bool? LeesBool(JsonElement element, params string[] propertyNames)
+        {
+            foreach (string name in propertyNames)
+            {
+                if (element.TryGetProperty(name, out JsonElement prop) && (prop.ValueKind == JsonValueKind.True || prop.ValueKind == JsonValueKind.False))
+                {
+                    return prop.GetBoolean();
+                }
+            }
+            return null;
         }
     }
 }

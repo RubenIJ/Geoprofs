@@ -1,7 +1,0 @@
-com\example\backend\auth\ToegangControleService.class
-com\example\backend\MedewerkerRepository.class
-com\example\backend\auth\ToegangControleController$EmailRequest.class
-com\example\backend\auth\ToegangControleResponse.class
-com\example\backend\BackendApplication.class
-com\example\backend\auth\Medewerker.class
-com\example\backend\auth\ToegangControleController.class

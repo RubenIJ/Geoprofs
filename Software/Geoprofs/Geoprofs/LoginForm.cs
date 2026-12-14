@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -10,7 +11,6 @@ namespace Geoprofs
 {
     public partial class LoginForm : Form
     {
-        private const bool GebruikMockData = true;
         private static readonly HttpClient httpClient = new HttpClient();
 
         public LoginForm()
@@ -31,11 +31,23 @@ namespace Geoprofs
 
             try
             {
-                string jsonResponse = GebruikMockData
-                    ? MaakMockLoginResponse(email, wachtwoord)
-                    : await HaalLoginOpViaBackendAsync(email, wachtwoord);
+                var configuration = new ConfigurationBuilder()
+                    .SetBasePath(AppContext.BaseDirectory)
+                    .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
+                    .Build();
 
-                if (string.IsNullOrWhiteSpace(jsonResponse))
+                string backendUrl = configuration["BackendUrl"] ?? "http://localhost:8080";
+                string endpoint = $"{backendUrl.TrimEnd('/')}/api/auth/controleer-manager";
+
+                var payload = new
+                {
+                    email = email,
+                    wachtwoord = wachtwoord
+                };
+
+                using HttpResponseMessage response = await httpClient.PostAsJsonAsync(endpoint, payload);
+
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
                 {
                     MessageBox.Show("Onjuist e-mailadres of wachtwoord.", "Fout", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     if (textBox2 != null) textBox2.Clear();
@@ -43,22 +55,21 @@ namespace Geoprofs
                     return;
                 }
 
+                if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.Forbidden)
+                {
+                    MessageBox.Show($"Backendfout bij inloggen ({(int)response.StatusCode}).", "Fout", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
+                string jsonResponse = await response.Content.ReadAsStringAsync();
                 using JsonDocument doc = JsonDocument.Parse(jsonResponse);
                 JsonElement root = doc.RootElement;
 
-                bool isIngelogd = LeesBool(root, "authenticated", "success", "ingelogd") ?? true;
+                bool? toegangToegestaan = LeesBool(root, "toegangToegestaan", "toegang_toegestaan");
                 int? rolId = LeesInt(root, "rolId", "rol_id");
                 int? afdelingId = LeesInt(root, "afdelingId", "afdeling_id");
 
-                if (!isIngelogd || rolId == null || afdelingId == null)
-                {
-                    MessageBox.Show("Onjuist e-mailadres of wachtwoord.", "Fout", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    if (textBox2 != null) textBox2.Clear();
-                    textBox1?.Focus();
-                    return;
-                }
-
-                if (rolId != 1)
+                if (toegangToegestaan != true || rolId == null || afdelingId == null || rolId != 1)
                 {
                     GebruikersSessie.AfdelingId = null;
                     GebruikersSessie.RolId = null;
@@ -79,64 +90,6 @@ namespace Geoprofs
             {
                 MessageBox.Show($"Inloggen mislukt: {ex.Message}", "Authenticatie Fout", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-        }
-
-        private static async Task<string> HaalLoginOpViaBackendAsync(string email, string wachtwoord)
-        {
-            var configuration = new ConfigurationBuilder()
-                .SetBasePath(AppContext.BaseDirectory)
-                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
-                .Build();
-
-            string baseUrl = configuration["BackendUrl"] ?? "http://localhost:8080";
-            string endpoint = $"{baseUrl.TrimEnd('/')}/api/auth/login";
-
-            var payload = new
-            {
-                email = email,
-                wachtwoord = wachtwoord
-            };
-
-            using HttpResponseMessage response = await httpClient.PostAsJsonAsync(endpoint, payload);
-            if (!response.IsSuccessStatusCode)
-            {
-                return string.Empty;
-            }
-
-            return await response.Content.ReadAsStringAsync();
-        }
-
-        private static string MaakMockLoginResponse(string email, string wachtwoord)
-        {
-            if (wachtwoord != "test123")
-            {
-                return """
-                {
-                  "authenticated": false,
-                  "rolId": null,
-                  "afdelingId": null
-                }
-                """;
-            }
-
-            if (email.Equals("medewerker@geoprofs.nl", StringComparison.OrdinalIgnoreCase))
-            {
-                return """
-                {
-                  "authenticated": true,
-                  "rolId": 1,
-                  "afdelingId": 1
-                }
-                """;
-            }
-
-            return """
-            {
-              "authenticated": true,
-              "rolId": 1,
-              "afdelingId": 1
-            }
-            """;
         }
 
         private static int? LeesInt(JsonElement element, params string[] propertyNames)
